@@ -1,5 +1,29 @@
 @baseUrl = http://localhost:3000
 
+### Lista przed zalogowaniem (401)
+GET {{baseUrl}}/items
+
+### Logowanie (konto z danych startowych, ciasteczko z tokenem zapamiętuje klient HTTP)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "ala@example.com", "password": "haslo1234" }
+
+### Kto jest zalogowany
+GET {{baseUrl}}/auth/me
+
+### Złe hasło (401)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "ala@example.com", "password": "zlehaslo1" }
+
+### Rejestracja nowego konta (201, drugi raz 409)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{ "email": "ola@example.com", "password": "haslo5678" }
+
 ### Lista produktów (zapamiętuje identyfikatory do kolejnych zapytań)
 GET {{baseUrl}}/items
 
@@ -54,6 +78,12 @@ Content-Type: application/json
 
 { "name": 42 }
 
+### Dane z formularza HTML zamiast JSON (400)
+POST {{baseUrl}}/items
+Content-Type: application/x-www-form-urlencoded
+
+name=Ser
+
 ### Brak nazwy (400)
 POST {{baseUrl}}/items
 Content-Type: application/json
@@ -86,3 +116,9 @@ Content-Type: application/json
 
 ### Podsumowanie listy
 GET {{baseUrl}}/items/summary
+
+### Wylogowanie (204, usuwa ciasteczko)
+POST {{baseUrl}}/auth/logout
+
+### Lista po wylogowaniu (401)
+GET {{baseUrl}}/items

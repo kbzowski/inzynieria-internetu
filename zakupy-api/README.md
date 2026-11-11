@@ -5,7 +5,7 @@ z bazą danych, logowaniem i testami. Produkt ma ten sam kształt co w projekcie
 (`id`, `name`, `bought`), więc później frontend będzie mógł korzystać z tego API.
 
 Wersje: Node 24, npm 11, NestJS 12.4, @nestjs/cli 12.0, @nestjs/swagger 12.1, TypeScript 6.0, Zod 4.6,
-Prisma 7.10 z bazą SQLite.
+Prisma 7.10 z bazą SQLite, @nestjs/jwt 12.0, argon2 0.45, cookie-parser 1.4.
 
 ## Uruchomienie
 
@@ -856,3 +856,330 @@ Kolejne zapytania używają `{{itemId}}`. Dlatego po uruchomieniu serwera najpie
 
 Tablica w pamięci porównywała nazwy według zasad języka polskiego. W SQLite wymagałoby to
 dodatkowych rozszerzeń, więc w przykładzie zostaje zachowanie domyślne.
+
+## Krok 11 – konta użytkowników i token JWT w ciasteczku
+
+Każdy użytkownik ma teraz własną listę zakupów. Żeby API wiedziało, kto wysyła zapytanie,
+użytkownik loguje się raz i dostaje token. Z API korzysta przeglądarka, więc token trafia
+do ciasteczka, które przeglądarka dołącza do kolejnych zapytań.
+
+```bash
+npm install -E @nestjs/jwt argon2 cookie-parser
+npm install -E -D @types/cookie-parser
+```
+
+Nest 12 ma też gotowy pakiet `@nestjs/authentication` (w listopadzie 2026 w wersji 0.1), który robi
+to wszystko sam. Tutaj mechanizm powstaje ręcznie, żeby było widać, jak działa.
+
+### Baza
+
+W `schema.prisma` dochodzi model `User`, a produkt dostaje właściciela:
+
+```prisma
+model User {
+  id           String @id @default(uuid(7))
+  email        String @unique
+  passwordHash String
+  items        Item[]
+}
+
+model Item {
+  ...
+  userId String
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+}
+```
+
+`@@unique([userId, name])` zastępuje `@unique` przy nazwie produktu: dwie osoby mogą mieć
+„Mleko” na liście, ale jedna osoba nie może mieć go dwa razy. `onDelete: Cascade` usuwa produkty
+razem z użytkownikiem.
+
+Nowa kolumna `userId` jest wymagana, a stare produkty nie mają właściciela, więc migracji nie da się
+wykonać na bazie z danymi z kroku 10. Bazę trzeba wyczyścić i wypełnić od nowa:
+
+```bash
+npm install                # nowe pakiety, a przy okazji prisma generate
+npx prisma migrate reset   # usuwa dane i wykonuje wszystkie migracje od początku
+npm run db:seed            # konto ala@example.com z hasłem haslo1234 i 3 produkty
+```
+
+Po zmianie modelu wygenerowany klient musi poznać nowe pola, inaczej kompilacja zgłosi np.
+`Property 'user' does not exist on type 'PrismaService'`. Tutaj klienta generuje `npm install`,
+a przy kolejnych zmianach modelu robi to `npm run db:migrate`.
+
+### Rejestracja i logowanie
+
+Nowy moduł `src/auth` ma kontroler, serwis, repozytorium użytkowników i strażnika (guard).
+Obie trasy przyjmują ten sam schemat danych:
+
+```ts
+export const credentialsSchema = z.object({
+  email: z.email().toLowerCase(),
+  password: z.string().min(8, 'Hasło musi mieć co najmniej 8 znaków'),
+});
+```
+
+| zapytanie | odpowiedź |
+|---|---|
+| `POST /auth/register` | 201 i `{ id, email }`; zajęty e-mail: 409 `EMAIL_TAKEN` |
+| `POST /auth/login` | 200, `{ id, email }` i ciasteczko z tokenem; złe dane: 401 `INVALID_CREDENTIALS` |
+| `GET /auth/me` | 200 i `{ id, email }` zalogowanego użytkownika; bez ważnego tokenu 401 |
+| `POST /auth/logout` | 204, usuwa ciasteczko |
+
+Hasło nie trafia do bazy. Zapisuję jego skrót z funkcji `argon2.hash`, a przy logowaniu `argon2.verify`
+sprawdza, czy podane hasło daje ten sam skrót. Argon2 liczy skrót celowo wolno i z dużym zużyciem
+pamięci, żeby po wycieku bazy odgadywanie haseł było bardzo kosztowne.
+
+Przy złym e-mailu i przy złym haśle odpowiedź jest taka sama:
+
+```
+{"message":"Zły e-mail lub hasło","error":"Unauthorized","statusCode":401,"errorCode":"INVALID_CREDENTIALS"}
+```
+
+Osobne komunikaty pozwoliłyby sprawdzić, czy dany e-mail ma konto w serwisie. Ten przykład
+nie ukrywa tego całkowicie. Rejestracja zajętego adresu odpowiada 409, a logowanie na nieistniejące
+konto kończy się szybciej, bo serwer nie liczy wtedy skrótu hasła. Pełna ochrona wymaga np. potwierdzania
+rejestracji e-mailem.
+
+`UsersRepository.findByEmail` zwraca użytkownika ze skrótem hasła, bo serwis potrzebuje go
+do `argon2.verify`. Odpowiedzi budowane są z typu `UserDto` (`id`, `email`), więc skrót nigdy
+nie wychodzi z serwera.
+
+### Token JWT
+
+Po poprawnym logowaniu serwis tworzy token:
+
+```ts
+const accessToken = await this.jwt.signAsync({ sub: user.id });
+```
+
+JWT (JSON Web Token) to trzy części oddzielone kropkami: nagłówek, treść (payload) i podpis.
+Treść jest tylko zakodowana (Base64URL), a nie zaszyfrowana. Każdy może ją odczytać:
+
+```json
+{"sub":"01a1c9ff-f4f2-7589-ac7f-2c58580ce173","iat":1794390365,"exp":1794391265}
+```
+
+`sub` to id użytkownika, `iat` czas wydania, a `exp` czas wygaśnięcia (sekundy od 1970 roku).
+Treść jest jawna, więc w tokenie nie umieszcza się haseł ani innych tajnych danych.
+
+Podpis serwer liczy z sekretem `JWT_SECRET`. Kto nie zna sekretu, nie zmieni treści tokenu,
+bo podpis przestanie się zgadzać. Dlatego sekret musi być długi i nie może trafić do repozytorium.
+
+Sekret z `.env.example` jest jawny, bo jest w repozytorium, więc nadaje się tylko do pracy na własnym
+komputerze. Na serwerze trzeba ustawić własny, losowy (polecenie do jego wygenerowania jest w komentarzu
+w `.env.example`).
+
+Sekret i czas ważności tokenu (`ACCESS_TOKEN_TTL`, w sekundach, tu 15 minut) są w `.env`
+i w schemacie `env.ts`. `JwtModule.register` w `AuthModule` dostaje je raz,
+a opcja `global: true` udostępnia `JwtService` wszystkim modułom, także `ItemsModule`, w którym działa strażnik.
+
+### Token w ciasteczku
+
+Token można oddać klientowi w treści odpowiedzi. Frontend musiałby go wtedy trzymać w zmiennej
+albo w `localStorage` i sam dołączać do każdego zapytania. Każdy skrypt działający na stronie
+mógłby go odczytać, także skrypt wstrzyknięty przez napastnika. Taki atak nazywa się XSS
+(Cross-Site Scripting). Wykradziony token działa na komputerze napastnika aż do `exp`.
+
+Dlatego serwer wysyła token w ciasteczku (cookie) z atrybutem `HttpOnly`. Przeglądarka zapamiętuje
+ciasteczko i sama dołącza je do zapytań do API, a JavaScript strony nie ma do niego dostępu.
+Wstrzyknięty skrypt nie odczyta więc tokenu i nie prześle go napastnikowi. Może jednak wysyłać
+zapytania w imieniu użytkownika, dopóki strona jest otwarta. `HttpOnly` ogranicza zatem skutki XSS,
+ale nie zapobiega samemu atakowi.
+
+Ciasteczko ustawia funkcja z pliku `auth.cookies.ts`:
+
+```ts
+response.cookie(ACCESS_COOKIE, accessToken, {
+  httpOnly: true,
+  sameSite: 'strict',
+  maxAge: env.ACCESS_TOKEN_TTL * 1000,
+});
+```
+
+Odpowiedź na logowanie zawiera wtedy nagłówek:
+
+```
+Set-Cookie: access_token=eyJhbGciOiJIUzI1NiIs...; Max-Age=900; Path=/; Expires=Tue, 08 Dec 2026 08:35:27 GMT; HttpOnly; SameSite=Strict
+```
+
+- `sameSite: 'strict'` – opis w części o CSRF niżej,
+- `maxAge` – ciasteczko znika razem z ważnością tokenu. W Expressie podaje się go w milisekundach.
+  Nest od wersji 12.1 ma też metodę `setCookie` w adapterze HTTP, w której `maxAge` podaje się w sekundach.
+  Przy przejściu z jednej metody na drugą trzeba więc przeliczyć wartość, inaczej ciasteczko będzie
+  ważne 1000 razy dłużej albo krócej,
+- brak `path` oznacza `Path=/`, więc ciasteczko trafia do wszystkich tras API.
+
+Na serwerze z HTTPS trzeba jeszcze dodać `secure: true`, żeby przeglądarka nie wysyłała ciasteczka
+przez nieszyfrowane połączenie HTTP.
+
+Kontroler zapisuje ciasteczko przez obiekt odpowiedzi Expressa (`@Res({ passthrough: true })`).
+`passthrough: true` sprawia, że wartość zwrócona z metody nadal trafia do klienta jako JSON.
+W treści odpowiedzi jest tylko `{ id, email }`:
+
+```ts
+@Post('login')
+@HttpCode(200)
+async login(
+  @Body({ schema: credentialsSchema }) data: CredentialsDto,
+  @Res({ passthrough: true }) response: Response,
+) {
+  const session = await this.authService.login(data);
+  setAuthCookies(response, session.accessToken);
+  return session.user;
+}
+```
+
+Klienci spoza przeglądarki, np. aplikacje mobilne, zwykle wysyłają token w nagłówku
+`Authorization: Bearer <token>`. Słowo `Bearer` (okaziciel) oznacza, że dostęp ma każdy, kto okaże token.
+To API obsługuje tylko ciasteczko.
+
+### Sprawdzanie zalogowania i wylogowanie
+
+Frontend nie widzi tokenu, więc po odświeżeniu strony nie wie, czy ktoś jest zalogowany.
+Do sprawdzenia służy trasa `GET /auth/me`, która zwraca dane użytkownika albo 401. Wylogowanie też musi
+przejść przez serwer, bo JavaScript strony nie usunie ciasteczka `httpOnly`. `POST /auth/logout`
+odsyła ciasteczko z datą ważności z przeszłości i przeglądarka je usuwa. Sam token pozostaje
+ważny do `exp`, bo serwer nigdzie go nie zapisuje i nie ma czego unieważnić. Kopia tokenu przechwycona
+wcześniej działa do końca jego ważności.
+
+### Ciasteczka a CORS
+
+Do API na innym porcie przeglądarka dołączy ciasteczko i zapisze ciasteczko z odpowiedzi tylko wtedy,
+gdy frontend ustawi w `fetch` opcję `credentials: 'include'`. Odpowiedź na takie zapytanie frontend
+odczyta tylko wtedy, gdy serwer pozwoli na to w CORS:
+
+```ts
+app.enableCors({ origin: env.FRONTEND_URL, credentials: true });
+```
+
+Przy `credentials: true` nie wolno użyć `origin: '*'`. Przeglądarka odrzuci taką odpowiedź, więc
+adres frontendu musi być podany wprost.
+
+### Strażnik
+
+Strażnik (guard) to klasa, którą Nest uruchamia przed metodą kontrolera. Gdy zwróci `true`,
+zapytanie idzie dalej. Gdy rzuci wyjątek, metoda się nie wykona.
+
+```ts
+async canActivate(context: ExecutionContext): Promise<boolean> {
+  const request = context.switchToHttp().getRequest<AuthRequest>();
+  const token: string | undefined = request.cookies[ACCESS_COOKIE];
+  if (!token) {
+    throw new UnauthorizedException('Brak tokenu');
+  }
+  try {
+    const payload = await this.jwt.verifyAsync<AccessTokenPayload>(token);
+    request.userId = payload.sub;
+  } catch {
+    throw new UnauthorizedException('Nieprawidłowy lub wygasły token');
+  }
+  return true;
+}
+```
+
+Przeglądarka wysyła ciasteczka w jednym nagłówku `Cookie: access_token=...; inne=...`. Obiekt
+`request.cookies` z gotowymi parami nazwa i wartość tworzy pakiet `cookie-parser`, włączony
+w `configureApp` przez `app.use(cookieParser())`. Nest od wersji 12.1 ma wbudowany dekorator `@Cookies()`,
+ale działa on tylko w parametrach metod kontrolera, a strażnik nie jest metodą kontrolera.
+`AuthRequest` to typ zapytania z Expressa rozszerzony o pole `userId`: `Request & { userId: string }`
+(operator `&` łączy dwa typy).
+
+`verifyAsync` sprawdza podpis i czas ważności. Strażnik zapisuje id użytkownika w obiekcie zapytania,
+a kontroler odczytuje je przez `@Req()`:
+
+```ts
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@Controller('items')
+export class ItemsController {
+  @Get()
+  findAll(
+    @Req() request: AuthRequest,
+    @Query({ schema: itemsQuerySchema }) query: ItemsQueryDto,
+  ) {
+    return this.itemsService.findAll(request.userId, query);
+  }
+```
+
+`@UseGuards` nad klasą obejmuje wszystkie trasy kontrolera. Nest tworzy strażnika sam i wstrzykuje
+mu `JwtService`, dostępny w `ItemsModule` dzięki `global: true`.
+
+### Produkty jednego użytkownika
+
+Serwis i repozytorium dostają `userId` jako pierwszy parametr, a każde zapytanie do bazy ma go w `where`:
+
+```ts
+findById(userId: string, id: string): Promise<ItemDto | null> {
+  return this.prisma.item.findFirst({ where: { userId, id }, select });
+}
+```
+
+Gdyby repozytorium szukało tylko po `id`, wystarczyłoby znać identyfikator cudzego produktu,
+żeby go odczytać albo usunąć. Ten błąd nazywa się IDOR (Insecure Direct Object Reference).
+Cudzy produkt kończy się tak samo jak nieistniejący, kodem 404, żeby nie zdradzać, że taki
+identyfikator w ogóle istnieje.
+
+`select` wybiera pola wysyłane klientowi (`id`, `name`, `bought`), więc `userId` nie trafia do odpowiedzi
+i kształt produktu się nie zmienia. Limit `MAX_ITEMS` i sprawdzenie nazwy dotyczą teraz listy jednego użytkownika.
+
+### CSRF i tylko JSON
+
+Ciasteczko bez atrybutu `SameSite` przeglądarka może dołączyć także do zapytania, które wysłała
+inna strona, np. przez formularz HTML z `action="http://localhost:3000/items"`. Taki atak nazywa się
+CSRF (Cross-Site Request Forgery). Zapytanie wychodzi z przeglądarki zalogowanego użytkownika,
+więc serwer uznałby je za jego zapytanie.
+
+Pierwszą ochroną jest `sameSite: 'strict'`. Przeglądarka nie dołącza ciasteczka do zapytań
+wysłanych ze strony innej witryny (site). Witryna to schemat i domena zarejestrowana, bez portu
+i bez subdomen (`api.example.com` i `www.example.com` to ta sama witryna), więc jest szersza niż
+pochodzenie (origin) z kroku 9. `localhost:5173` i `localhost:3000` to ta sama witryna i frontend
+z `lista-zakupow` dostanie ciasteczko. Tą samą witryną jest jednak każda inna aplikacja na `localhost`.
+
+Drugą ochroną jest przyjmowanie danych tylko w formacie JSON. Formularz HTML albo `fetch` z innej
+strony mogą bez pytania serwera o zgodę wysłać dane typu `application/x-www-form-urlencoded`,
+`multipart/form-data` albo `text/plain`. Zapytanie z `Content-Type: application/json` wysłane
+z innego pochodzenia przeglądarka poprzedza żądaniem wstępnym (preflight) `OPTIONS`, podobnie jak
+każde zapytanie `PATCH` i `DELETE` (formularz HTML wysyła tylko `GET` i `POST`). Serwer pozwala
+w CORS tylko na `FRONTEND_URL`, więc innej stronie przeglądarka nie wyśle właściwego zapytania.
+
+Nest domyślnie odczytuje także dane z formularzy, dlatego `appOptions` wyłącza domyślne parsery,
+a `configureApp` włącza tylko JSON:
+
+```ts
+export const appOptions: NestApplicationOptions = {
+  ...
+  bodyParser: false,
+};
+
+export function configureApp(app: NestExpressApplication) {
+  app.useBodyParser('json');
+  ...
+}
+```
+
+`useBodyParser` jest metodą aplikacji na Expressie, dlatego `configureApp` przyjmuje typ
+`NestExpressApplication`, a `main.ts` tworzy aplikację przez `NestFactory.create<NestExpressApplication>`.
+Dane z formularza kończą się teraz kodem 400, bo treść zapytania nie zostaje odczytana:
+
+```
+POST /items  (Content-Type: application/x-www-form-urlencoded, name=Ser)
+{"message":["Invalid input: expected object, received undefined"],"error":"Bad Request","statusCode":400}
+```
+
+Ta ochrona dotyczy tras, które przyjmują dane. `POST /auth/logout` nie ma treści, więc inna aplikacja
+z tej samej witryny może wylogować użytkownika. Pełniejszą ochronę dają tokeny CSRF, których ten
+przykład nie stosuje.
+
+### Zapytania
+
+Klient HTTP w WebStormie zapamiętuje ciasteczka tak jak przeglądarka. W `requests.http` po zapytaniu
+„Logowanie” kolejne zapytania wysyłają ciasteczko z tokenem bez żadnych dodatkowych nagłówków.
+Po „Wylogowanie” lista produktów kończy się kodem 401.
+
+Na stronie `/docs` wystarczy wywołać `POST /auth/login`. Swagger działa pod tym samym adresem co API,
+więc przeglądarka zapamięta ciasteczko i dołączy je do kolejnych zapytań. `addCookieAuth(ACCESS_COOKIE)`
+w `configureApp` i `@ApiCookieAuth()` nad kontrolerem opisują w dokumentacji, że trasy wymagają
+ciasteczka `access_token`.
