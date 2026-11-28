@@ -10,9 +10,11 @@ tylko ten opis.
 | `lista-zakupow` | kilka komponentów, stan w rodzicu, listy, formularz, własny hook, TanStack Form i Zod, zapis w localStorage | `lista-zakupow/01-szkielet` … `lista-zakupow/10-localstorage` |
 | `notatki` | TanStack Start: routing z plików, loadery, funkcje serwerowe, parametry w adresie | `notatki/01-szkielet` … `notatki/06-wyszukiwarka` |
 | `zakupy-api` | REST API w NestJS 12: warstwy, walidacja Zod, kody błędów, konfiguracja, CORS, Swagger, baza SQLite przez Prismę, logowanie z JWT i refresh tokenem, testy | `zakupy-api/01-szkielet` … `zakupy-api/15-testy-api` |
+| `zakupy-start` | TanStack Start od zera: funkcje serwerowe i loadery, baza SQLite przez Prismę 7, walidacja Zod, własny hook, konta i sesje w Better Auth, trasy dostępne po zalogowaniu | `zakupy-start/01-szkielet` … `zakupy-start/09-wlasciciel` |
 
 Projekty `licznik` i `lista-zakupow` to sam interfejs (React + Vite). `notatki` to aplikacja fullstack. `zakupy-api`
 to sam serwer z REST API dla listy zakupów, uruchamiany i sprawdzany zapytaniami z pliku `requests.http`.
+`zakupy-start` to lista zakupów jako jedna aplikacja fullstack, z bazą danych i logowaniem.
 W kolejnych częściach kursu `notatki` dostaną walidację biblioteką Zod i logowanie.
 
 ## Jak korzystać
