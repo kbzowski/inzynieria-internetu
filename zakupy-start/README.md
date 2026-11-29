@@ -94,3 +94,49 @@ Po zmianie `vite.config.ts` serwer deweloperski trzeba uruchomić ponownie.
 Komunikat z `console.log` w `getItems` pojawia się w terminalu serwera, a nie w konsoli przeglądarki.
 W źródle strony produkty są już w HTML, więc lista jest widoczna nawet z wyłączonym JavaScriptem.
 W `__root.tsx` zmieniły się tytuł, `lang="pl"` i znacznik `<main>`, a `src/styles.css` zawiera style listy.
+
+## Krok 4 – baza SQLite przez Prismę
+
+Kod dzielimy według dziedziny: `src/items` to wszystko o liście zakupów, a `src/routes` zostaje na strony.
+Rolę pliku widać po końcówce nazwy: `*.functions.ts` to funkcje serwerowe, `*.server.ts` to kod
+wyłącznie dla serwera (np. dostęp do bazy).
+
+```bash
+npm install --save-dev prisma@7
+npm install @prisma/client@7 @prisma/adapter-better-sqlite3@7
+npx prisma init --datasource-provider sqlite --no-skills
+```
+
+Wersja `@7` jest przypięta, bo tag `latest` Prismy w npm wskazuje wersję testową 8.0. `--no-skills` pomija
+instrukcje dla asystentów AI, których `prisma init` domyślnie dodaje kilka katalogów. `prisma init` utworzył:
+
+- `prisma/schema.prisma` – schemat bazy: generator klienta (kod w `src/generated/prisma`) i źródło danych SQLite,
+- `prisma7.config.ts` – konfiguracja narzędzi Prismy: gdzie jest schemat, gdzie zapisywać migracje, skąd wziąć
+  adres bazy. Wygenerowany plik importuje bibliotekę `dotenv`; zamiast niej jest wbudowane w Node
+  `process.loadEnvFile()`, które wczytuje plik `.env` do `process.env`,
+- `.env` z `DATABASE_URL="file:./dev.db"` i wpis `/src/generated/prisma` w `.gitignore`.
+
+`.env` zawiera ustawienia zależne od komputera i nie trafia do repozytorium. Do repozytorium trafia
+`.env.example` z listą potrzebnych zmiennych. Do `.gitignore` doszedł też `*.db`, bo plik bazy także jest lokalny.
+
+W schemacie jest model `Item` (`id` liczba z autoinkrementacją, `name`, `bought` z wartością domyślną `false`).
+Polecenia Prismy są w `package.json` jako skrypty:
+
+```bash
+npm run db:migrate -- --name items   # prisma migrate dev: zapisuje migrację SQL i wykonuje ją na dev.db
+npm run db:generate                  # prisma generate: generuje klienta z typami w src/generated/prisma
+npm run db:seed                      # prisma db seed: uruchamia prisma/seed.ts
+```
+
+W Prismie 7 `migrate dev` nie generuje klienta samo, stąd osobne `db:generate`. Skrypt `postinstall`
+generuje klienta po każdym `npm install`, więc po sklonowaniu repozytorium wystarczy skopiować `.env.example`
+do `.env` i zainstalować zależności. Bez pliku `.env` `process.loadEnvFile()` kończy się błędem.
+
+- `src/db.server.ts` – jeden obiekt `PrismaClient` z adapterem SQLite dla całej aplikacji; `process.loadEnvFile()`
+  wczytuje tu `.env`, bo Vite nie umieszcza zmiennych z tego pliku w `process.env` kodu serwera,
+- `src/items/items.functions.ts` – `getItems` czyta produkty z bazy: `prisma.item.findMany({ orderBy: { id: 'asc' } })`,
+- `prisma/seed.ts` – dane startowe: usuwa produkty i dodaje trzy nowe; Node 24 uruchamia ten plik TypeScript
+  bez kompilacji.
+
+TanStack Start nie pozwala zaimportować pliku `*.server.ts` w kodzie, który trafia do przeglądarki.
+W jego miejsce podstawia atrapę, dlatego do bazy sięga się wyłącznie przez funkcje serwerowe.

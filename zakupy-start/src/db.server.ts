@@ -1,0 +1,9 @@
+import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3'
+import { PrismaClient } from './generated/prisma/client.ts'
+
+// Node wczytuje zmienne z pliku .env do process.env
+process.loadEnvFile()
+
+export const prisma = new PrismaClient({
+  adapter: new PrismaBetterSqlite3({ url: process.env.DATABASE_URL }),
+})

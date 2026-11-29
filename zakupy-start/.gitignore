@@ -11,3 +11,8 @@ dist-ssr
 .vinxi
 __unconfig*
 todos.json
+
+/src/generated/prisma
+
+# baza SQLite do pracy lokalnej
+*.db

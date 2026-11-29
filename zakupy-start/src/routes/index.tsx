@@ -1,13 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { createServerFn } from '@tanstack/react-start'
-
-const getItems = createServerFn({ method: 'GET' }).handler(async () => {
-  console.log('getItems wywolane na serwerze')
-  return [
-    { id: 1, name: 'Mleko', bought: false },
-    { id: 2, name: 'Chleb', bought: true },
-  ]
-})
+import { getItems } from '../items/items.functions.ts'
 
 export const Route = createFileRoute('/')({
   loader: () => getItems(),
