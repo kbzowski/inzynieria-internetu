@@ -159,3 +159,14 @@ npm install zod
 Funkcja serwerowa to zwykłe żądanie HTTP. W DevTools, w zakładce *Network* z filtrem `_serverFn`, kliknięcie
 pola wyboru daje `POST /_serverFn/...` dla `toggleBought`, a potem `GET` dla `getItems`, wysłany przez
 `router.invalidate()`. Identyfikator w adresie to zakodowana w base64url nazwa pliku i funkcji.
+
+## Krok 6 – własny hook
+
+Logika listy przechodzi z komponentu strony do hooka `src/items/useShoppingList.ts`:
+
+- `getRouteApi('/')` daje dostęp do danych trasy poza plikiem trasy, `route.useLoaderData()` zwraca produkty,
+- hook zwraca `items`, liczbę produktów do kupienia `left` oraz funkcje `addItem`, `toggleItem`, `removeItem`;
+  każda wywołuje funkcję serwerową i `router.invalidate()`.
+
+W `src/routes/index.tsx` zostaje widok i stan formularza (wpisywana nazwa, komunikat błędu).
+Aplikacja działa tak samo jak w kroku 5.

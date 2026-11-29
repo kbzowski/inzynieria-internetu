@@ -1,11 +1,7 @@
-import { createFileRoute, useRouter } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { useState, type SubmitEvent } from 'react'
-import {
-  createItem,
-  deleteItem,
-  getItems,
-  toggleBought,
-} from '../items/items.functions.ts'
+import { getItems } from '../items/items.functions.ts'
+import useShoppingList from '../items/useShoppingList.ts'
 
 export const Route = createFileRoute('/')({
   loader: () => getItems(),
@@ -13,34 +9,19 @@ export const Route = createFileRoute('/')({
 })
 
 function ShoppingList() {
-  const items = Route.useLoaderData()
-  const router = useRouter()
+  const { items, left, addItem, toggleItem, removeItem } = useShoppingList()
   const [name, setName] = useState('')
   const [error, setError] = useState('')
-
-  const left = items.filter((item) => !item.bought).length
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     try {
-      await createItem({ data: { name } })
+      await addItem(name)
       setName('')
       setError('')
-      // po zmianie w bazie loader pobiera liste od nowa
-      await router.invalidate()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Nie udało się dodać')
     }
-  }
-
-  async function handleToggle(id: number) {
-    await toggleBought({ data: { id } })
-    await router.invalidate()
-  }
-
-  async function handleDelete(id: number) {
-    await deleteItem({ data: { id } })
-    await router.invalidate()
   }
 
   return (
@@ -67,13 +48,13 @@ function ShoppingList() {
               <input
                 type="checkbox"
                 checked={item.bought}
-                onChange={() => handleToggle(item.id)}
+                onChange={() => toggleItem(item.id)}
               />
               {item.name}
             </label>
             <button
               aria-label={`Usuń ${item.name}`}
-              onClick={() => handleDelete(item.id)}
+              onClick={() => removeItem(item.id)}
             >
               Usuń
             </button>
