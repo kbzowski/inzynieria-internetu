@@ -223,3 +223,32 @@ odczytuje go przez `Route.useRouteContext()`. Nawigacja ma link `<Link to="/">`,
 Po zalogowaniu w DevTools, w zakładce *Application*, w *Cookies*, jest ciasteczko `better-auth.session_token`
 z zaznaczonym *HttpOnly*, więc JavaScript na stronie go nie odczyta. Lista pod `/` jest na razie dostępna
 bez logowania i pokazuje produkty wszystkich użytkowników.
+
+## Krok 9 – każdy widzi tylko swoją listę
+
+W `prisma/schema.prisma` model `Item` dostał pole `userId` i relację `user` do `User` (`onDelete: Cascade`),
+a `User` pole `items`. Migracja na bazie z produktami bez właściciela kończy się błędem, bo nowa kolumna
+jest wymagana i nie ma wartości domyślnej. Baza ma tylko dane startowe, więc można ją utworzyć od nowa
+(przy działającym serwerze Windows blokuje plik bazy, dlatego najpierw trzeba go zatrzymać):
+
+```bash
+rm dev.db                                 # w PowerShell: Remove-Item dev.db
+npm run db:migrate -- --name item_owner   # nowa baza, wszystkie trzy migracje po kolei
+npm run db:generate
+npm run db:seed                           # produkty należą do konta Ali
+```
+
+- `src/auth/auth.server.ts` – `requireUser()` zwraca zalogowanego użytkownika albo rzuca błąd „Zaloguj się”,
+- `src/items/items.functions.ts` – każda funkcja zaczyna od `requireUser()`, a każde zapytanie ma warunek
+  `userId: user.id`,
+- `src/routes/_authed.tsx` – trasa bez własnego adresu (podkreślnik na początku nazwy). Jej `beforeLoad`
+  przekierowuje na `/login`, gdy w kontekście nie ma użytkownika,
+- `src/routes/_authed/index.tsx` – strona listy przeniesiona do katalogu `_authed`. Adres zostaje `/`,
+  identyfikator trasy to `/_authed/`, dlatego hook używa `getRouteApi('/_authed/')`.
+
+Plik najlepiej przenieść w WebStorm przez *Refactor*, *Move* (F6), które poprawia względne importy.
+Bez logowania wejście na `/` kończy się przekierowaniem na `/login`. Nowe konto widzi pustą listę,
+a produkty dodane na nim nie pojawiają się na koncie Ali.
+
+Po `npm run build` katalog `dist/client` (pliki dla przeglądarki) nie zawiera Prismy, argon2 ani
+konfiguracji Better Auth. Ten kod jest tylko w `dist/server`.

@@ -22,3 +22,11 @@ export async function findCurrentUser() {
   const session = await auth.api.getSession({ headers: getRequestHeaders() })
   return session?.user ?? null
 }
+
+export async function requireUser() {
+  const user = await findCurrentUser()
+  if (!user) {
+    throw new Error('Zaloguj się')
+  }
+  return user
+}

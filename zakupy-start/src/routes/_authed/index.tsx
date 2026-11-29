@@ -1,9 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState, type SubmitEvent } from 'react'
-import { getItems } from '../items/items.functions.ts'
-import useShoppingList from '../items/useShoppingList.ts'
+import { getItems } from '../../items/items.functions.ts'
+import useShoppingList from '../../items/useShoppingList.ts'
 
-export const Route = createFileRoute('/')({
+export const Route = createFileRoute('/_authed/')({
   loader: () => getItems(),
   component: ShoppingList,
 })

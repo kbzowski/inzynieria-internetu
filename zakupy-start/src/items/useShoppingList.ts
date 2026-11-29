@@ -2,7 +2,7 @@ import { getRouteApi, useRouter } from '@tanstack/react-router'
 import { createItem, deleteItem, toggleBought } from './items.functions.ts'
 
 // dostep do danych trasy z pliku innego niz plik trasy
-const route = getRouteApi('/')
+const route = getRouteApi('/_authed/')
 
 function useShoppingList() {
   const items = route.useLoaderData()
