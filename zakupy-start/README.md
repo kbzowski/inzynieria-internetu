@@ -140,3 +140,22 @@ do `.env` i zainstalować zależności. Bez pliku `.env` `process.loadEnvFile()`
 
 TanStack Start nie pozwala zaimportować pliku `*.server.ts` w kodzie, który trafia do przeglądarki.
 W jego miejsce podstawia atrapę, dlatego do bazy sięga się wyłącznie przez funkcje serwerowe.
+
+## Krok 5 – dodawanie, odhaczanie i usuwanie
+
+```bash
+npm install zod
+```
+
+- `src/items/items.schema.ts` – schematy Zod: `newItemSchema` (nazwa po obcięciu spacji, 1–50 znaków,
+  komunikaty po polsku) i `itemIdSchema` (`{ id: number }`).
+- `src/items/items.functions.ts` – trzy funkcje `POST`: `createItem`, `toggleBought` (zapisuje przeciwną
+  wartość `bought`) i `deleteItem`. Każda ma `.validator(schemat)`: dane sprawdza serwer przed wykonaniem
+  `handler`, a typ `data` wynika ze schematu.
+- `src/routes/index.tsx` – formularz dodawania (atrybuty `required`, `maxLength`, `pattern` sprawdzają pole już
+  w przeglądarce), pole wyboru i przycisk „Usuń” przy każdym produkcie, licznik produktów do kupienia.
+  Po każdej zmianie `await router.invalidate()` uruchamia loader jeszcze raz, więc lista się odświeża.
+
+Funkcja serwerowa to zwykłe żądanie HTTP. W DevTools, w zakładce *Network* z filtrem `_serverFn`, kliknięcie
+pola wyboru daje `POST /_serverFn/...` dla `toggleBought`, a potem `GET` dla `getItems`, wysłany przez
+`router.invalidate()`. Identyfikator w adresie to zakodowana w base64url nazwa pliku i funkcji.
