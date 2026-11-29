@@ -170,3 +170,36 @@ Logika listy przechodzi z komponentu strony do hooka `src/items/useShoppingList.
 
 W `src/routes/index.tsx` zostaje widok i stan formularza (wpisywana nazwa, komunikat błędu).
 Aplikacja działa tak samo jak w kroku 5.
+
+## Krok 7 – Better Auth
+
+Better Auth może wystawić własne adresy HTTP i bibliotekę dla przeglądarki. W tym projekcie aplikacja
+woła jego API (`auth.api`) z własnych funkcji serwerowych.
+
+```bash
+npm install better-auth argon2
+npx auth secret
+```
+
+`npx auth secret` wypisuje losowy sekret, którym Better Auth podpisuje swoje dane. Trafia on do `.env`
+jako `BETTER_AUTH_SECRET`, obok `BETTER_AUTH_URL="http://localhost:3000"`. W `.env.example` jest pusty sekret
+i komentarz, jak wygenerować własny.
+
+`src/auth/auth.server.ts` zawiera konfigurację:
+
+- `database: prismaAdapter(prisma, { provider: 'sqlite' })` – konta w tej samej bazie, przez Prismę,
+- `emailAndPassword` – logowanie e-mailem i hasłem; skrót hasła liczy biblioteka argon2,
+- `plugins: [tanstackStartCookies()]` – ciasteczko sesji ustawiane w odpowiedzi funkcji serwerowej.
+
+Tabele kont dopisuje do schematu CLI Better Auth, potem migracja:
+
+```bash
+npx auth generate --config src/auth/auth.server.ts -y
+npm run db:migrate -- --name auth
+npm run db:generate
+npm run db:seed
+```
+
+W `schema.prisma` pojawiły się modele `User`, `Session`, `Account` i `Verification`. Seed zakłada konto
+`ala@example.com` przez `auth.api.signUpEmail` i usuwa sesję, którą rejestracja od razu tworzy.
+W tabeli `account` hasło jest zapisane jako skrót zaczynający się od `$argon2id$`.
