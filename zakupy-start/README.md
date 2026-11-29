@@ -62,3 +62,21 @@ Najważniejsze pliki:
   przejmują gotową stronę (hydratacja).
 - `src/routes/index.tsx` – strona pod adresem `/`. Adres wynika z położenia pliku w katalogu `routes`.
 - `src/routeTree.gen.ts` – drzewo tras generowane przez serwer deweloperski. Tego pliku nie edytuje się ręcznie.
+
+## Krok 2 – Prettier i błędy TypeScriptu w przeglądarce
+
+```bash
+npm install --save-dev prettier vite-plugin-checker
+```
+
+Prettier formatuje kod według jednego zestawu reguł. Reguły są w `prettier.config.js` (bez średników,
+pojedyncze cudzysłowy, przecinek po ostatnim elemencie), a `.prettierignore` wyklucza `package-lock.json`
+i pliki Markdown. W `package.json` doszły skrypty:
+
+- `npm run check` – wypisuje pliki, które mają inne formatowanie,
+- `npm run format` – poprawia formatowanie wszystkich plików.
+
+Vite nie sprawdza typów, tylko usuwa je z kodu. Wtyczka `vite-plugin-checker` (w `vite.config.ts`
+`checker({ typescript: true })`) uruchamia w tle TypeScript i pokazuje błędy w terminalu oraz w nakładce
+w przeglądarce. Z tego samego powodu skrypt `build` ma postać `vite build && tsc --noEmit`.
+Po zmianie `vite.config.ts` serwer deweloperski trzeba uruchomić ponownie.
