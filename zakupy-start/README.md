@@ -203,3 +203,23 @@ npm run db:seed
 W `schema.prisma` pojawiły się modele `User`, `Session`, `Account` i `Verification`. Seed zakłada konto
 `ala@example.com` przez `auth.api.signUpEmail` i usuwa sesję, którą rejestracja od razu tworzy.
 W tabeli `account` hasło jest zapisane jako skrót zaczynający się od `$argon2id$`.
+
+## Krok 8 – logowanie, rejestracja i wylogowanie
+
+- `src/auth/auth.schema.ts` – `credentialsSchema`: poprawny e-mail i hasło co najmniej 8 znaków,
+- `src/auth/auth.server.ts` – `findCurrentUser()` odczytuje sesję z nagłówków żądania (`auth.api.getSession`),
+- `src/auth/auth.functions.ts` – funkcje serwerowe `getUser`, `signUp`, `signIn` i `signOut`; przy błędzie
+  logowania zwracają własny komunikat zamiast angielskiego z biblioteki,
+- `src/auth/useLoginForm.ts` – stan formularza; `event.nativeEvent.submitter` mówi, który przycisk wysłał
+  formularz („Zaloguj” albo „Załóż konto”), po sukcesie `router.navigate({ to: '/' })`,
+- `src/routes/login.tsx` – strona `/login`. Pusty plik w katalogu `routes` serwer deweloperski od razu wypełnia
+  szkieletem trasy i dopisuje do `routeTree.gen.ts`.
+
+W `src/routes/__root.tsx` `beforeLoad: async () => ({ user: await getUser() })` wykonuje się przed loaderem
+przy każdym wejściu i przejściu. Wynik trafia do kontekstu tej trasy i wszystkich tras potomnych, a komponent
+odczytuje go przez `Route.useRouteContext()`. Nawigacja ma link `<Link to="/">`, e-mail użytkownika i przycisk
+„Wyloguj”.
+
+Po zalogowaniu w DevTools, w zakładce *Application*, w *Cookies*, jest ciasteczko `better-auth.session_token`
+z zaznaczonym *HttpOnly*, więc JavaScript na stronie go nie odczyta. Lista pod `/` jest na razie dostępna
+bez logowania i pokazuje produkty wszystkich użytkowników.
