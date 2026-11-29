@@ -7,7 +7,47 @@ body {
   font-family: system-ui, sans-serif;
 }
 
+nav,
 main {
   width: min(42rem, calc(100% - 2rem));
+}
+
+nav {
+  display: flex;
+  gap: 1rem;
+  margin: 1rem auto 0;
+}
+
+nav a.active {
+  font-weight: bold;
+}
+
+main {
   margin: 4rem auto;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 24rem;
+}
+
+nav {
+  align-items: center;
+}
+
+li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.bought {
+  text-decoration: line-through;
+  color: gray;
+}
+
+[role='alert'] {
+  color: crimson;
 }

@@ -80,3 +80,17 @@ Vite nie sprawdza typów, tylko usuwa je z kodu. Wtyczka `vite-plugin-checker` (
 `checker({ typescript: true })`) uruchamia w tle TypeScript i pokazuje błędy w terminalu oraz w nakładce
 w przeglądarce. Z tego samego powodu skrypt `build` ma postać `vite build && tsc --noEmit`.
 Po zmianie `vite.config.ts` serwer deweloperski trzeba uruchomić ponownie.
+
+## Krok 3 – funkcja serwerowa i loader
+
+`src/routes/index.tsx` pokazuje listę produktów pobraną z serwera:
+
+- `createServerFn({ method: 'GET' }).handler(...)` tworzy funkcję serwerową `getItems`. Jej kod wykonuje się
+  tylko na serwerze, a przeglądarka wywołuje ją żądaniem HTTP. Na razie zwraca stałą tablicę.
+- `loader: () => getItems()` w opisie trasy pobiera dane przed wyświetleniem strony.
+- `Route.useLoaderData()` w komponencie zwraca wynik loadera. Typ danych TypeScript wywnioskował z wyniku
+  funkcji serwerowej.
+
+Komunikat z `console.log` w `getItems` pojawia się w terminalu serwera, a nie w konsoli przeglądarki.
+W źródle strony produkty są już w HTML, więc lista jest widoczna nawet z wyłączonym JavaScriptem.
+W `__root.tsx` zmieniły się tytuł, `lang="pl"` i znacznik `<main>`, a `src/styles.css` zawiera style listy.
