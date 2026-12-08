@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Cookies,
   Get,
   HttpCode,
   Post,
@@ -10,7 +11,11 @@ import {
 } from '@nestjs/common';
 import { ApiCookieAuth } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { clearAuthCookies, setAuthCookies } from './auth.cookies.js';
+import {
+  clearAuthCookies,
+  REFRESH_COOKIE,
+  setAuthCookies,
+} from './auth.cookies.js';
 import { credentialsSchema, type CredentialsDto } from './auth.dto.js';
 import { AuthGuard, type AuthRequest } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
@@ -32,7 +37,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const session = await this.authService.login(data);
-    setAuthCookies(response, session.accessToken);
+    setAuthCookies(response, session);
     return session.user;
   }
 
@@ -44,10 +49,25 @@ export class AuthController {
     return this.authService.me(request.userId);
   }
 
+  @Post('refresh')
+  @HttpCode(200)
+  async refresh(
+    @Cookies(REFRESH_COOKIE) refreshToken: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const session = await this.authService.refresh(refreshToken);
+    setAuthCookies(response, session);
+    return session.user;
+  }
+
   // JavaScript strony nie usunie ciasteczka httpOnly, robi to serwer
   @Post('logout')
   @HttpCode(204)
-  logout(@Res({ passthrough: true }) response: Response) {
+  async logout(
+    @Cookies(REFRESH_COOKIE) refreshToken: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    await this.authService.logout(refreshToken);
     clearAuthCookies(response);
   }
 }

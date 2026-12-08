@@ -24,7 +24,7 @@ export function configureApp(app: NestExpressApplication) {
   // sprawdza parametry, ktore maja schemat w dekoratorze (@Body({ schema }) itp.)
   app.useGlobalPipes(new StandardSchemaValidationPipe());
   // przegladarka pozwoli czytac odpowiedzi tylko stronie z tego adresu,
-  // a credentials pozwala tej stronie wysylac ciasteczko z tokenem
+  // a credentials pozwala tej stronie wysylac ciasteczka z tokenami
   app.enableCors({ origin: env.FRONTEND_URL, credentials: true });
   // Ctrl+C wywola onModuleDestroy, a PrismaService zamknie polaczenie z baza
   app.enableShutdownHooks();

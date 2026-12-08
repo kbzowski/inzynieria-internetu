@@ -117,8 +117,14 @@ Content-Type: application/json
 ### Podsumowanie listy
 GET {{baseUrl}}/items/summary
 
-### Wylogowanie (204, usuwa ciasteczko)
+### Nowy token dostępu (wysyła ciasteczko z tokenem odświeżającym, w odpowiedzi nowe ciasteczka)
+POST {{baseUrl}}/auth/refresh
+
+### Wylogowanie (204, usuwa oba ciasteczka)
 POST {{baseUrl}}/auth/logout
 
 ### Lista po wylogowaniu (401)
 GET {{baseUrl}}/items
+
+### Odświeżenie po wylogowaniu (401)
+POST {{baseUrl}}/auth/refresh

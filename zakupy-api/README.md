@@ -1183,3 +1183,124 @@ Na stronie `/docs` wystarczy wywołać `POST /auth/login`. Swagger działa pod t
 więc przeglądarka zapamięta ciasteczko i dołączy je do kolejnych zapytań. `addCookieAuth(ACCESS_COOKIE)`
 w `configureApp` i `@ApiCookieAuth()` nad kontrolerem opisują w dokumentacji, że trasy wymagają
 ciasteczka `access_token`.
+
+## Krok 12 – token odświeżający w drugim ciasteczku
+
+Token z kroku 11 to token dostępu (access token), ważny 15 minut. Krótki czas ogranicza szkody,
+gdy token wycieknie, ale użytkownik nie powinien logować się co kwadrans. Dlatego logowanie wydaje
+drugi token, token odświeżający (refresh token). Służy on tylko do pobrania nowego tokenu dostępu
+i jest ważny 7 dni (`REFRESH_TOKEN_TTL=604800` w `.env`).
+
+| zapytanie | działanie |
+|---|---|
+| `POST /auth/login` | jak wcześniej, a dodatkowo ustawia ciasteczko z tokenem odświeżającym |
+| `POST /auth/refresh` | wymienia token odświeżający z ciasteczka na nowy token dostępu i nowy token odświeżający, w treści `{ id, email }` |
+| `POST /auth/logout` | unieważnia token odświeżający i usuwa oba ciasteczka (204) |
+
+### Dwa ciasteczka
+
+`setAuthCookies` w `auth.cookies.ts` dostaje teraz cały obiekt sesji i ustawia dwa ciasteczka:
+
+```ts
+response.cookie(ACCESS_COOKIE, session.accessToken, {
+  httpOnly: true,
+  sameSite: 'strict',
+  maxAge: env.ACCESS_TOKEN_TTL * 1000,
+});
+response.cookie(REFRESH_COOKIE, session.refreshToken, {
+  httpOnly: true,
+  sameSite: 'strict',
+  path: '/auth',
+  maxAge: env.REFRESH_TOKEN_TTL * 1000,
+});
+```
+
+`path: '/auth'` sprawia, że długo ważny token odświeżający trafia tylko do tras `/auth/...`
+i nie jest wysyłany z zapytaniami o produkty.
+`clearAuthCookies` musi podać ten sam `path`, inaczej przeglądarka nie usunie ciasteczka.
+
+Frontend nadal nie widzi żadnego tokenu. Gdy zapytanie o produkty zwróci 401, bo token dostępu wygasł,
+frontend wywołuje `POST /auth/refresh` i powtarza zapytanie. Gdy odświeżenie też zwróci 401,
+użytkownik musi zalogować się ponownie.
+
+Tak jak `POST /auth/logout`, trasa `POST /auth/refresh` nie przyjmuje danych, więc nie obejmuje jej
+ochrona z kroku 11 polegająca na przyjmowaniu tylko JSON. Inna aplikacja z tej samej witryny może
+wywołać odświeżenie, ale nie odczyta odpowiedzi, a nowe ciasteczka trafią do przeglądarki użytkownika.
+
+Kontroler odczytuje token odświeżający dekoratorem `@Cookies`, wbudowanym w Nest od wersji 12.1.
+Gdy `cookie-parser` wypełnił już `request.cookies`, dekorator korzysta z tego samego obiektu co strażnik:
+
+```ts
+@Post('refresh')
+@HttpCode(200)
+async refresh(
+  @Cookies(REFRESH_COOKIE) refreshToken: string | undefined,
+  @Res({ passthrough: true }) response: Response,
+) {
+  const session = await this.authService.refresh(refreshToken);
+  setAuthCookies(response, session);
+  return session.user;
+}
+```
+
+### Token odświeżający w bazie
+
+Token odświeżający to 32 losowe bajty (`randomBytes(32)`), a nie JWT. Musi dać się go unieważnić
+przy wylogowaniu, więc i tak trzeba go zapisać w bazie. Model `RefreshToken` przechowuje tylko
+skrót SHA-256 tokenu, datę ważności i właściciela:
+
+```prisma
+model RefreshToken {
+  id        String   @id @default(uuid(7))
+  tokenHash String   @unique
+  expiresAt DateTime
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+```
+
+Gdy ktoś wykradnie zawartość tabeli, dostanie skróty, których nie da się wysłać jako token.
+Zwykły SHA-256 wystarcza, bo token jest losowy i długi, więc nie da się go odgadnąć tak jak hasła.
+
+Migracja tylko dodaje tabelę, więc wystarczy `npm run db:migrate`, bez czyszczenia bazy.
+
+Wylogowanie usuwa token odświeżający z bazy, więc jego kopia przestaje działać od razu. Token dostępu
+pozostaje ważny do `exp`, czyli najwyżej 15 minut.
+
+### Rotacja
+
+Każdy token odświeżający działa jeden raz. `AuthService.refresh` usuwa użyty token z bazy i wydaje nowy:
+
+```ts
+const stored = await this.refreshTokens.findByHash(tokenHash);
+const removed = await this.refreshTokens.remove(tokenHash);
+if (!stored || !removed || stored.expiresAt < new Date()) {
+  throw new UnauthorizedException('Sesja wygasła, zaloguj się ponownie');
+}
+return this.createSession(stored.user);
+```
+
+`remove` zwraca `false`, gdy tokenu już nie było. Dzięki temu z dwóch jednoczesnych zapytań z tym
+samym tokenem nową sesję dostanie tylko jedno. Gdy dwie karty przeglądarki odświeżają token w tej
+samej chwili, jedna z nich dostanie 401.
+
+Ponowne użycie starego tokenu kończy się 401:
+
+```
+POST /auth/refresh  (ciasteczko z poprzednim tokenem)
+{"message":"Sesja wygasła, zaloguj się ponownie","error":"Unauthorized","statusCode":401}
+```
+
+Rotacja nie zatrzymuje napastnika, który wykradł token i użył go pierwszy, bo dostaje on nowy token.
+Prawowity użytkownik dostanie wtedy 401 przy następnym odświeżeniu, ale serwer nie odróżni tego
+od zwykłego wygaśnięcia sesji. Pełniejsze rozwiązania zapamiętują użyte tokeny i przy próbie
+ponownego użycia unieważniają wszystkie tokeny użytkownika. Ten przykład tego nie robi i nie usuwa
+też z bazy tokenów, które wygasły bez wylogowania.
+
+### Zapytania
+
+Po „Logowanie” klient HTTP w WebStormie ma oba ciasteczka. Zapytanie „Nowy token dostępu”
+automatycznie dołącza ciasteczko z tokenem odświeżającym i zapisuje nowe ciasteczka z odpowiedzi.
+Po „Wylogowanie” kolejna próba odświeżenia kończy się 401. Klient przechowuje ciasteczka także
+między uruchomieniami, więc pierwsze zapytanie z oczekiwanym kodem 401 zwróci 200, jeśli poprzedni
+przebieg nie doszedł do wylogowania.
