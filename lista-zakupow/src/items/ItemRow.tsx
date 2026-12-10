@@ -6,13 +6,6 @@ type ItemRowProps = {
   onRemove: (id: string) => void
 }
 
-// { item, onToggle, onRemove } wyjmuje pola z obiektu props, to samo co:
-// function ItemRow(props: ItemRowProps) {
-//   const item = props.item
-//   const onToggle = props.onToggle
-//   const onRemove = props.onRemove
-//   ...
-// }
 function ItemRow({ item, onToggle, onRemove }: ItemRowProps) {
   return (
     <li>

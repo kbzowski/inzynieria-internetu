@@ -5,10 +5,11 @@ a dane przechodzą w dół przez propsy i wracają w górę przez funkcje.
 
 Na końcu można dodać produkt, odhaczyć go jako kupiony i usunąć. Pod listą widać, ile zostało do kupienia.
 Do kroku 9 danych nigdzie nie zapisuję, więc po odświeżeniu strony lista wraca do stanu początkowego.
-Od kroku 10 lista jest zapisywana w pamięci przeglądarki (localStorage).
+Od kroku 10 lista jest zapisywana w pamięci przeglądarki (localStorage). Od kroku 11 aplikacja ma
+osobne strony pod własnymi ścieżkami.
 
 Wersje: Node 24, npm 11, create-vite 9, Vite 8.3, React 19.2, TypeScript 6.0,
-od kroku 9 także @tanstack/react-form 1.33 i Zod 4.6.
+od kroku 9 także @tanstack/react-form 1.33 i Zod 4.6, od kroku 11 React Router 8.5.
 
 ## Uruchomienie
 
@@ -469,3 +470,139 @@ Jak sprawdzić:
   `lista-zakupow` widać listę w formacie JSON,
 - zmień tam wartość na `{zepsuty` i odśwież stronę – aplikacja pokazuje pustą listę zamiast błędu,
 - usuń wszystkie produkty i odśwież stronę – lista zostaje pusta.
+
+## Krok 11 – routing
+
+Dotąd aplikacja ma jeden widok. Kolejny krok dodaje logowanie, więc formularz logowania potrzebuje
+osobnej strony z własną ścieżką, np. `/login`, którą można otworzyć z paska adresu, dodać do
+zakładek i do której prowadzi przycisk Wstecz.
+
+Routing po stronie klienta (client-side routing) polega na tym, że biblioteka w przeglądarce wybiera
+komponent na podstawie ścieżki z paska adresu. Przejście na inną stronę nie pobiera nowego dokumentu
+HTML z serwera, więc aplikacja nadal jest aplikacją jednostronicową (SPA). W tym kroku routing
+obsługuje biblioteka React Router:
+
+```bash
+npm install react-router
+```
+
+Do wersji 7 część przeglądarkowa była w osobnym pakiecie `react-router-dom`. Wersja 8 ma jeden pakiet
+`react-router` i z niego pochodzą wszystkie importy.
+
+### Router i trasy
+
+W `src/main.tsx` aplikacja jest objęta komponentem `BrowserRouter`:
+
+```tsx
+<StrictMode>
+  <BrowserRouter>
+    <App />
+  </BrowserRouter>
+</StrictMode>
+```
+
+`BrowserRouter` odczytuje ścieżkę z paska adresu i zmienia ją przez History API przeglądarki. Zmiana
+ścieżki dodaje wpis do historii, ale nie przeładowuje strony, a przyciski Wstecz i Dalej przełączają
+strony aplikacji.
+
+`App` zawiera już tylko spis tras (route):
+
+```tsx
+<Routes>
+  <Route element={<Layout />}>
+    <Route index element={<ShoppingList />} />
+    <Route path="login" element={<LoginPage />} />
+    <Route path="*" element={<NotFoundPage />} />
+  </Route>
+</Routes>
+```
+
+- `Routes` wybiera trasę pasującą do bieżącej ścieżki i wyświetla jej `element`,
+- zewnętrzna trasa nie ma atrybutu `path`. Taka trasa bez ścieżki (pathless route) nie zmienia adresu,
+  a jedynie obejmuje trasy potomne wspólnym układem. `Layout` (`src/Layout.tsx`) wyświetla nagłówek i
+  menu, a w miejscu komponentu `<Outlet />` umieszcza stronę pasującą do ścieżki,
+- `index` oznacza trasę indeksową (index route), wyświetlaną pod ścieżką rodzica, tu `/`,
+- `path="login"` daje ścieżkę `/login`. Ścieżki tras potomnych są względne, więc nie zaczynają się od
+  `/`,
+- `path="*"` pasuje do każdej ścieżki, do której nie pasuje żadna inna trasa. `NotFoundPage`
+  informuje wtedy, że strona nie istnieje.
+
+Menu w `Layout` składa się z komponentów `NavLink`:
+
+```tsx
+<NavLink to="/" end>
+  Lista
+</NavLink>
+<NavLink to="/login">Logowanie</NavLink>
+```
+
+`NavLink` tworzy zwykły element `<a>`. React Router przechwytuje kliknięcie i zmienia ścieżkę bez
+przeładowania strony, a link nadal działa jak link, np. otwiera się w nowej karcie po kliknięciu
+środkowym przyciskiem myszy. Link do bieżącej strony dostaje klasę `active`, którą `src/index.css`
+pogrubia. Bez atrybutu `end` link do `/` byłby aktywny na każdej stronie, bo każda ścieżka zaczyna
+się od `/`. `NotFoundPage` korzysta z komponentu `Link`, który działa tak samo, ale nie oznacza
+aktywnej strony.
+
+### Strona logowania
+
+`src/auth/LoginPage.tsx` zawiera formularz z polami e-mail i hasło. Na razie pola nie mają stanu ani
+walidacji, a wysłanie formularza przechodzi na listę bez sprawdzania danych. Logowanie przez serwer
+dochodzi w kroku 12. Przejście obsługuje hook `src/auth/useLoginForm.ts`:
+
+```ts
+const navigate = useNavigate()
+
+function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+  event.preventDefault()
+  navigate('/')
+}
+```
+
+`useNavigate` zwraca funkcję, która zmienia ścieżkę z poziomu kodu. Służy do przejść będących skutkiem
+działania programu, np. wysłania formularza. Przejścia wybierane przez użytkownika obsługują linki.
+
+### Logika w hookach, komponenty tylko wyświetlają
+
+Dotychczasowa zawartość `App` przechodzi do komponentu `src/items/ShoppingList.tsx`, wyświetlanego pod
+ścieżką `/`. Logika formularza dodawania (`useForm`) przechodzi bez zmian w działaniu z `ItemForm`
+do hooka `src/items/useItemForm.ts`, a `ItemForm` bierze z niego pole i funkcję wysyłania:
+
+```tsx
+const { nameField, handleSubmit } = useItemForm(onAdd)
+```
+
+Od tego kroku logika jest w hookach, a komponenty tylko wyświetlają dane. Znikają też komentarze,
+które objaśniały destrukturyzację, skrócony zapis pól obiektu i operator `?.`.
+
+### Podział na katalogi
+
+Plików przybywa, dlatego od tego kroku `src` dzieli się na katalogi według funkcji aplikacji, tak
+samo jak moduły w `zakupy-api`:
+
+- `src/auth/` zawiera logowanie (`LoginPage`, `useLoginForm`),
+- `src/items/` zawiera listę zakupów (`ShoppingList`, `ItemForm`, `ItemList`, `ItemRow`, ich hooki
+  oraz `storage.ts` i `types.ts`),
+- bezpośrednio w `src` zostają pliki wspólne dla całej aplikacji: `main.tsx`, `App.tsx`, układ
+  strony `Layout`, strona `NotFoundPage` i `index.css`.
+
+Komponent i jego hook leżą w tym samym katalogu, np. `items/ItemForm.tsx` i `items/useItemForm.ts`.
+Ścieżka w imporcie jest względna wobec pliku, który importuje, np. `App` importuje stronę listy z
+`./items/ShoppingList.tsx`, a `ItemRow` typ `Item` z `./types.ts` w tym samym katalogu.
+
+### Ścieżki a serwer
+
+Po odświeżeniu strony pod `/login` przeglądarka pobiera z serwera adres `/login`, a nie `/`. Serwer
+deweloperski Vite (`npm run dev`) i podgląd (`npm run preview`) odpowiadają na każdą nieznaną ścieżkę
+plikiem `index.html`, a React Router wybiera stronę już w przeglądarce. Serwer, na którym zostanie
+opublikowana zbudowana aplikacja (katalog `dist`), wymaga takiej samej konfiguracji. Bez niej
+odświeżenie strony innej niż `/` kończy się błędem 404 serwera.
+
+Jak sprawdzić:
+
+- otwórz `http://localhost:5173/` – widać listę, a link „Lista” w menu jest pogrubiony,
+- kliknij „Logowanie” – ścieżka zmienia się na `/login`, a w narzędziach deweloperskich (F12), w
+  zakładce _Network_, nie pojawia się nowe żądanie dokumentu HTML,
+- kliknij „Zaloguj” bez wpisywania danych – aplikacja przechodzi na listę,
+- kliknij przycisk Wstecz w przeglądarce – wraca formularz logowania,
+- odśwież stronę pod `/login` – nadal widać formularz logowania,
+- otwórz `http://localhost:5173/nie-ma` – pojawia się komunikat „Nie ma takiej strony”.

@@ -24,3 +24,13 @@ li {
   text-decoration: line-through;
   color: #888;
 }
+
+nav {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+nav a.active {
+  font-weight: bold;
+}

@@ -31,7 +31,6 @@ function useShoppingList() {
     setItems(items.filter((item) => item.id !== id))
   }
 
-  // { items, left } to skrot od { items: items, left: left }, tak samo dla funkcji
   return { items, left, addItem, toggleItem, removeItem }
 }
 
