@@ -7,7 +7,7 @@ tylko ten opis.
 | projekt | czego uczy | gałęzie |
 |---|---|---|
 | `licznik` | komponent, propsy, stan, zdarzenia w React | `licznik/01-szkielet` … `licznik/05-stan` |
-| `lista-zakupow` | kilka komponentów, stan w rodzicu, listy, formularz, własny hook, TanStack Form i Zod, zapis w localStorage, routing (React Router), logowanie i lista na serwerze `zakupy-api` (fetch, ciasteczka, odświeżanie tokenu) | `lista-zakupow/01-szkielet` … `lista-zakupow/14-odswiezanie` |
+| `lista-zakupow` | kilka komponentów, stan w rodzicu, listy, formularz, własny hook, TanStack Form i Zod, zapis w localStorage, routing (React Router), logowanie i lista na serwerze `zakupy-api` (ky, kontekst, ciasteczka, odświeżanie tokenu) | `lista-zakupow/01-szkielet` … `lista-zakupow/14-odswiezanie` |
 | `notatki` | TanStack Start: routing z plików, loadery, funkcje serwerowe, parametry w adresie | `notatki/01-szkielet` … `notatki/06-wyszukiwarka` |
 | `zakupy-api` | REST API w NestJS 12: warstwy, walidacja Zod, kody błędów, konfiguracja, CORS, Swagger, baza SQLite przez Prismę, logowanie z JWT i refresh tokenem, testy | `zakupy-api/01-szkielet` … `zakupy-api/15-testy-api` |
 | `zakupy-start` | TanStack Start od zera: funkcje serwerowe i loadery, baza SQLite przez Prismę 7, walidacja Zod, własny hook, konta i sesje w Better Auth, trasy dostępne po zalogowaniu | `zakupy-start/01-szkielet` … `zakupy-start/09-wlasciciel` |
