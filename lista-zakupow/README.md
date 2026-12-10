@@ -6,10 +6,12 @@ a dane przechodzą w dół przez propsy i wracają w górę przez funkcje.
 Na końcu można dodać produkt, odhaczyć go jako kupiony i usunąć. Pod listą widać, ile zostało do kupienia.
 Do kroku 9 danych nigdzie nie zapisuję, więc po odświeżeniu strony lista wraca do stanu początkowego.
 Od kroku 10 lista jest zapisywana w pamięci przeglądarki (localStorage). Od kroku 11 aplikacja ma
-osobne strony pod własnymi ścieżkami.
+osobne strony pod własnymi ścieżkami. Od kroku 12 loguje użytkownika przez serwer `zakupy-api` z
+tego repozytorium.
 
 Wersje: Node 24, npm 11, create-vite 9, Vite 8.3, React 19.2, TypeScript 6.0,
-od kroku 9 także @tanstack/react-form 1.33 i Zod 4.6, od kroku 11 React Router 8.5.
+od kroku 9 także @tanstack/react-form 1.33 i Zod 4.6, od kroku 11 React Router 8.5, od kroku 12
+ky 2.3.
 
 ## Uruchomienie
 
@@ -24,6 +26,10 @@ npm run format     # oxfmt, formatowanie kodu
 
 Błędy TypeScriptu widać już w czasie `npm run dev` – w terminalu i na nakładce w przeglądarce.
 Pokazuje je wtyczka `vite-plugin-checker`, która uruchamia w tle `tsc`.
+
+Od kroku 12 aplikacja potrzebuje serwera `zakupy-api` z tego repozytorium (gałąź `zakupy-api/12-refresh`
+lub późniejsza) uruchomionego pod adresem `http://localhost:3000`. Sposób uruchomienia opisuje jego README.
+Polecenie `npm run db:seed` zakłada w nim konto `ala@example.com` z hasłem `haslo1234` i trzema produktami.
 
 ## Krok 1 – szkielet projektu
 
@@ -606,3 +612,257 @@ Jak sprawdzić:
 - kliknij przycisk Wstecz w przeglądarce – wraca formularz logowania,
 - odśwież stronę pod `/login` – nadal widać formularz logowania,
 - otwórz `http://localhost:5173/nie-ma` – pojawia się komunikat „Nie ma takiej strony”.
+
+## Krok 12 – logowanie i zabezpieczenie tras
+
+Lista w localStorage jest wspólna dla wszystkich osób korzystających z danej przeglądarki. Serwer
+`zakupy-api` z tego repozytorium przechowuje osobną listę dla każdego konta i wymaga zalogowania. W
+tym kroku aplikacja dostaje logowanie, zakładanie konta i wylogowanie, a lista staje się stroną
+dostępną tylko po zalogowaniu. Lista nadal jest zapisywana w localStorage, a na serwer przechodzi w
+kroku 13.
+
+Aplikacja działa pod `http://localhost:5173`, a API pod `http://localhost:3000`. Inny port oznacza
+inne pochodzenie (origin), ale tę samą witrynę (site), bo witryna nie uwzględnia portu. Ma to dwa
+skutki:
+
+- przeglądarka pozwoli odczytać odpowiedź API tylko wtedy, gdy serwer zezwoli na to w CORS
+  (cross-origin resource sharing), czyli mechanizmie, w którym serwer wskazuje pochodzenia mogące
+  odczytać jego odpowiedzi. `zakupy-api` zezwala adresowi podanemu w `FRONTEND_URL` w swoim pliku
+  `.env`, domyślnie `http://localhost:5173`,
+- ciasteczka z tokenami mają atrybut `SameSite=Strict`, a mimo to przeglądarka je wysyła, bo żądanie
+  nie pochodzi z innej witryny.
+
+### Żądania do API w jednym pliku
+
+Żądania do API wysyła biblioteka ky. Jest to niewielka nakładka na wbudowaną funkcję `fetch`, która
+zamienia dane na JSON, odczytuje odpowiedź i zgłasza błąd przy statusie spoza zakresu 200–299. Plik
+`src/api.ts` tworzy instancję ky z ustawieniami wspólnymi dla wszystkich żądań:
+
+```ts
+export const api = ky.create({
+  baseUrl: 'http://localhost:3000',
+  credentials: 'include',
+})
+```
+
+- `baseUrl` to adres API, więc w wywołaniach wystarczy sama ścieżka, np. `api.get('/auth/me')`,
+- `credentials: 'include'` jest potrzebne, bo API ma inne pochodzenie. Bez tej opcji przeglądarka
+  nie dołączy ciasteczka z tokenem do żądania i nie zapisze ciasteczek z odpowiedzi na logowanie,
+- opcja `json`, np. w `api.post('/auth/login', { json: credentials })`, zamienia obiekt na tekst
+  JSON i ustawia nagłówek `Content-Type: application/json`. Nagłówek informuje serwer, że ciało
+  (body) żądania jest w formacie JSON. Innych formatów `zakupy-api` nie przyjmuje. Przy tym
+  nagłówku przeglądarka przed właściwym żądaniem wysyła żądanie wstępne (preflight request)
+  `OPTIONS` i sprawdza w odpowiedzi, czy serwer zezwala na żądanie z tego pochodzenia, z tą metodą i
+  z tymi nagłówkami,
+- metoda `.json(userSchema)` odczytuje ciało odpowiedzi i sprawdza je schematem Zod. Odpowiedź
+  serwera pochodzi spoza programu, więc bez sprawdzenia miałaby typ `unknown`, tak jak wynik
+  `JSON.parse` w kroku 10. Gdy dane nie pasują do schematu, ky zgłasza błąd `SchemaValidationError`,
+- przy statusie spoza zakresu 200–299 ky zgłasza błąd `HTTPError`, a ciało odpowiedzi zapisuje w
+  polu `error.data`. Gdy serwer nie działa (połączenie zostaje odrzucone) albo przeglądarka
+  zablokuje odpowiedź przez CORS, ky zgłasza błąd `NetworkError`. Sama funkcja `fetch` przy statusie 400 albo 401 nie zgłasza błędu,
+  więc każdą odpowiedź trzeba by sprawdzać ręcznie,
+- gdy serwer nie działa albo zwraca np. status 503, ky ponawia żądania `GET`, `PUT` i `DELETE` do
+  dwóch razy, z rosnącym odstępem. Dlatego przy wyłączonym serwerze aplikacja pokazuje stronę
+  logowania dopiero po około sekundzie. Żądań `POST` i `PATCH` ky nie ponawia, bo powtórzone
+  mogłyby np. dwa razy dodać ten sam produkt.
+
+Nest zwraca błąd jako obiekt z polami `message`, `error` i `statusCode`, a przy błędzie walidacji
+`message` jest tablicą komunikatów. Funkcja `errorText` zamienia dowolny błąd na tekst dla
+użytkownika. Dla `NetworkError` zwraca „Brak połączenia z serwerem”, a dla `HTTPError` sprawdza
+`error.data` schematem Zod i skleja komunikaty serwera w jeden tekst. Komunikat o braku połączenia
+pojawia się także wtedy, gdy CORS zablokuje odpowiedź, np. po uruchomieniu Vite na porcie 5174
+zamiast 5173.
+
+Nowy plik `src/auth/types.ts` zawiera schematy `userSchema` (odpowiedź z danymi użytkownika) i
+`credentialsSchema` (e-mail i hasło, te same reguły co w `zakupy-api`).
+
+### Kto jest zalogowany
+
+Token jest w ciasteczku `httpOnly`, którego JavaScript strony nie odczyta. Po odświeżeniu strony
+aplikacja nie wie więc, czy ktoś jest zalogowany, i pyta o to serwer. Robi to hook
+`src/auth/useAuthState.ts`:
+
+```ts
+useEffect(() => {
+  async function loadUser() {
+    try {
+      setUser(await api.get('/auth/me').json(userSchema))
+    } catch {
+      setUser(null)
+    } finally {
+      setChecking(false)
+    }
+  }
+  loadUser()
+}, [])
+```
+
+- `loadUser` zapisuje użytkownika w stanie. Blok `catch` obsługuje odpowiedź 401 i brak połączenia
+  z serwerem, bo w obu przypadkach nikt nie jest zalogowany. `finally` kończy sprawdzanie
+  niezależnie od wyniku,
+- funkcja przekazana do `useEffect` nie może być `async`, bo zwracałaby obietnicę zamiast funkcji
+  sprzątającej (cleanup function). Żądanie jest więc w osobnej funkcji `loadUser`, zdefiniowanej
+  wewnątrz efektu i od razu wywołanej. Efekt nie czeka na jej wynik,
+- pusta tablica zależności `[]` oznacza, że efekt uruchamia się tylko po pierwszym narysowaniu. W
+  trybie deweloperskim `StrictMode` React uruchamia efekt dwa razy, więc w narzędziach
+  deweloperskich widać dwa żądania `GET /auth/me`. Obie odpowiedzi zapisują w stanie to samo,
+- dopóki `checking` ma wartość `true`, `App` nic nie rysuje. Przed odpowiedzią serwera `user` ma
+  wartość `null`, więc trasy opisane niżej przekierowałyby zalogowanego użytkownika na stronę
+  logowania.
+
+Gdy nikt nie jest zalogowany, konsola przeglądarki pokazuje na czerwono odpowiedź 401 na `GET
+/auth/me`. Przeglądarka oznacza tak każdą odpowiedź z kodem błędu, a aplikacja obsługuje ją w
+`catch`.
+
+Pozostałe funkcje hooka:
+
+- `login` wysyła `POST /auth/login` i zapisuje w stanie użytkownika z odpowiedzi. Ciasteczka z
+  odpowiedzi zapisuje przeglądarka,
+- `register` zakłada konto (`POST /auth/register`) i od razu loguje, bo rejestracja w `zakupy-api`
+  nie ustawia ciasteczek,
+- `logout` wysyła `POST /auth/logout`. Ciasteczka `httpOnly` usuwa serwer w odpowiedzi.
+
+### Dane użytkownika w kontekście
+
+Użytkownika oraz funkcje `login`, `register` i `logout` potrzebuje kilka komponentów: menu w
+`Layout`, oba komponenty pilnujące dostępu oraz strony logowania i zakładania konta. `App` nie
+przekazuje ich każdemu z tych komponentów przez propsy, tylko udostępnia je przez kontekst
+(context). Kontekst to mechanizm Reacta, w którym komponent nadrzędny ustawia wartość, a dowolny komponent leżący niżej
+odczytuje ją bez pośrednictwa propsów. Plik `src/auth/AuthContext.ts`:
+
+```ts
+type Auth = ReturnType<typeof useAuthState>
+
+export const AuthContext = createContext<Auth | null>(null)
+
+export function useAuth() {
+  const auth = use(AuthContext)
+  if (auth === null) {
+    throw new Error('useAuth dziala tylko wewnatrz AuthContext')
+  }
+  return auth
+}
+```
+
+`App` wywołuje hook `useAuthState` i przekazuje jego wynik do elementu
+`<AuthContext value={auth}>`, który obejmuje wszystkie trasy. Komponent, który potrzebuje
+użytkownika, wywołuje `useAuth()`, np. menu w `src/Layout.tsx`:
+
+```tsx
+const { user, logout } = useAuth()
+```
+
+- typ `Auth` to typ wyniku hooka `useAuthState` odczytany przez `ReturnType`, więc nie trzeba go
+  wypisywać drugi raz,
+- funkcja `use` z Reacta odczytuje wartość kontekstu,
+- `null` w `createContext` to wartość, którą dostanie komponent spoza `<AuthContext>`. Taki
+  komponent oznacza błąd w programie, dlatego `useAuth` zgłasza wtedy wyjątek. Po tym sprawdzeniu
+  TypeScript wie, że `useAuth` zwraca obiekt typu `Auth`, a nie `null`,
+- gdy `App` zapisze w stanie nowego użytkownika, React ponownie wyświetla wszystkie komponenty
+  odczytujące `AuthContext`, więc menu i trasy od razu widzą zmianę.
+
+### Formularz logowania i zakładania konta
+
+Strony `/login` i `/register` różnią się tylko nagłówkiem, napisem na przycisku i funkcją wywołaną
+po wysłaniu, dlatego korzystają z jednego komponentu `src/auth/CredentialsForm.tsx`:
+
+```tsx
+<CredentialsForm
+  submitLabel="Zaloguj"
+  passwordAutoComplete="current-password"
+  onSubmit={login}
+/>
+```
+
+Funkcję `login` strona `LoginPage` pobiera z kontekstu przez `useAuth()`.
+
+Atrybut `autoComplete` pola hasła informuje menedżer haseł przeglądarki, czy ma podpowiedzieć
+zapisane hasło (`current-password`), czy zaproponować nowe (`new-password`).
+
+Hook `useLoginForm` z kroku 11 znika, a jego miejsce zajmuje hook `src/auth/useCredentialsForm.ts` z
+formularzem TanStack Form. Każde pole ma w nim własny walidator:
+
+```ts
+const emailField = useField({
+  form,
+  name: 'email',
+  validators: { onChange: credentialsSchema.shape.email },
+})
+```
+
+`credentialsSchema.shape.email` to schemat samego pola `email`. Walidator całego formularza, taki
+jak w `useItemForm`, sprawdzałby przy każdej zmianie oba pola, więc w czasie wpisywania e-maila
+pokazywałby błąd hasła, którego użytkownik jeszcze nie wpisał.
+
+Błędy zwrócone przez serwer, czyli zły e-mail lub hasło albo zajęty e-mail, nie dotyczą żadnego
+pola, dlatego hook trzyma je w osobnym stanie `serverError`. Atrybut `noValidate` formularza wyłącza
+komunikaty przeglądarki dla pola `type="email"`, więc wszystkie komunikaty pochodzą ze schematu Zod.
+
+### Trasy publiczne i zabezpieczone
+
+Strony dostępne tylko dla zalogowanego użytkownika albo tylko przed zalogowaniem są w `App` objęte
+komponentem, który pilnuje dostępu:
+
+```tsx
+<Route
+  index
+  element={
+    <ProtectedRoute>
+      <ShoppingList />
+    </ProtectedRoute>
+  }
+/>
+```
+
+- lista jest dostępna tylko po zalogowaniu (`ProtectedRoute`),
+- logowanie i zakładanie konta są dostępne tylko przed zalogowaniem (`GuestRoute`),
+- strona „Nie ma takiej strony” nie jest niczym objęta i jest dostępna zawsze.
+
+Element zapisany między `<ProtectedRoute>` a `</ProtectedRoute>` trafia do komponentu w propsie
+`children`. Typ `ReactNode` oznacza dowolną zawartość, którą React potrafi wyświetlić.
+`ProtectedRoute` odczytuje użytkownika z kontekstu i albo wyświetla `children`, albo przekierowuje na stronę logowania.
+`src/auth/ProtectedRoute.tsx`:
+
+```tsx
+function ProtectedRoute({ children }: ProtectedRouteProps) {
+  const { user } = useAuth()
+  if (user === null) {
+    return <Navigate to="/login" replace />
+  }
+  return children
+}
+```
+
+Komponent `Navigate` zmienia ścieżkę zaraz po wyświetleniu. Atrybut `replace` podmienia bieżący wpis
+w historii przeglądarki zamiast dodawać nowy. Bez niego przycisk Wstecz na stronie logowania
+prowadziłby z powrotem do `/`, skąd aplikacja od razu przekierowałaby na `/login`. `GuestRoute`
+działa odwrotnie i przekierowuje zalogowanego użytkownika na `/`.
+
+Po zalogowaniu żaden kod nie wywołuje `navigate`. Funkcja `login` zapisuje użytkownika w stanie,
+komponenty korzystające z kontekstu wyświetlają się ponownie, a `GuestRoute` przekierowuje z
+`/login` na listę. Po wylogowaniu `ProtectedRoute` w ten sam sposób przekierowuje z listy na stronę
+logowania. Menu w `Layout` także zależy od `user` i po zalogowaniu pokazuje adres e-mail oraz
+przycisk „Wyloguj”.
+
+Trasy zabezpieczone w przeglądarce jedynie ukrywają strony przed niezalogowanym użytkownikiem. Kod
+aplikacji i dane w localStorage są dostępne dla każdego, kto otworzy narzędzia deweloperskie.
+Dane chroni dopiero serwer, który bez ważnego tokenu odpowiada statusem 401. Od kroku 13 lista jest
+na serwerze i ta ochrona obejmuje także ją.
+
+Jak sprawdzić (przy uruchomionym `zakupy-api` z danymi startowymi):
+
+- otwórz `http://localhost:5173/` – aplikacja przekierowuje na `/login`, a przycisk Wstecz nie wraca
+  na `/`,
+- zaloguj się jako `ala@example.com` z hasłem `zlehaslo1` – pojawia się komunikat „Zły e-mail lub
+  hasło”,
+- wpisz hasło krótsze niż 8 znaków – komunikat pod polem pojawia się w trakcie pisania,
+- zaloguj się jako `ala@example.com` z hasłem `haslo1234` – aplikacja przechodzi na listę, a menu
+  pokazuje adres e-mail,
+- odśwież stronę – aplikacja nadal pokazuje listę i zalogowanego użytkownika,
+- otwórz `http://localhost:5173/login` – aplikacja przekierowuje na listę,
+- w narzędziach deweloperskich, w zakładce _Network_, odpowiedź na `login` ma dwa nagłówki
+  `Set-Cookie` z atrybutem `HttpOnly`, a polecenie `document.cookie` w konsoli zwraca pusty tekst,
+- wyloguj się – aplikacja przechodzi na stronę logowania,
+- w menu wybierz „Nowe konto”, wpisz nowy e-mail i kliknij „Załóż konto” – aplikacja loguje na nowe
+  konto. Po ponownym wylogowaniu próba założenia konta z tym samym e-mailem kończy się komunikatem
+  „Ten e-mail jest już zajęty”.

@@ -1,26 +1,17 @@
-import useLoginForm from './useLoginForm.ts'
+import CredentialsForm from './CredentialsForm.tsx'
+import { useAuth } from './AuthContext.ts'
 
 function LoginPage() {
-  const { handleSubmit } = useLoginForm()
+  const { login } = useAuth()
 
   return (
     <>
       <h2>Logowanie</h2>
-      <form onSubmit={handleSubmit}>
-        <input
-          type="email"
-          placeholder="E-mail"
-          aria-label="E-mail"
-          autoComplete="email"
-        />
-        <input
-          type="password"
-          placeholder="Hasło"
-          aria-label="Hasło"
-          autoComplete="current-password"
-        />
-        <button type="submit">Zaloguj</button>
-      </form>
+      <CredentialsForm
+        submitLabel="Zaloguj"
+        passwordAutoComplete="current-password"
+        onSubmit={login}
+      />
     </>
   )
 }
