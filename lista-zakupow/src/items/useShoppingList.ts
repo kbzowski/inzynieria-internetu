@@ -1,37 +1,73 @@
 import { useEffect, useState } from 'react'
-import type { Item } from './types.ts'
-import { loadItems, saveItems } from './storage.ts'
+import { z } from 'zod'
+import { api, errorText } from '../api.ts'
+import { itemSchema, type Item } from './types.ts'
+
+const itemsSchema = z.array(itemSchema)
 
 function useShoppingList() {
-  // funkcje startowa React wywoluje tylko przy pierwszym rysowaniu,
-  // wiec localStorage jest czytany raz, a nie przy kazdym rysowaniu
-  const [items, setItems] = useState<Item[]>(() => loadItems())
+  const [items, setItems] = useState<Item[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
-  // localStorage jest poza Reactem, efekt zapisuje do niego liste po kazdej zmianie items
   useEffect(() => {
-    saveItems(items)
-  }, [items])
+    async function loadItems() {
+      try {
+        setItems(await api.get('/items').json(itemsSchema))
+      } catch (e) {
+        setError(errorText(e))
+      } finally {
+        setLoading(false)
+      }
+    }
+    loadItems()
+  }, [])
 
   const left = items.filter((item) => !item.bought).length
 
-  function addItem(name: string) {
-    const item: Item = { id: crypto.randomUUID(), name, bought: false }
-    setItems([...items, item])
+  // true, gdy serwer przyjal produkt
+  async function addItem(name: string) {
+    setError('')
+    try {
+      const item = await api.post('/items', { json: { name } }).json(itemSchema)
+      // po await items moze byc nieaktualne
+      setItems((current) => [...current, item])
+      return true
+    } catch (e) {
+      setError(errorText(e))
+      return false
+    }
   }
 
-  function toggleItem(id: string) {
-    setItems(
-      items.map((item) =>
-        item.id === id ? { ...item, bought: !item.bought } : item,
-      ),
-    )
+  async function toggleItem(id: string) {
+    const toggled = items.find((item) => item.id === id)
+    if (!toggled) {
+      return
+    }
+    setError('')
+    try {
+      const updated = await api
+        .patch(`/items/${id}`, { json: { bought: !toggled.bought } })
+        .json(itemSchema)
+      setItems((current) =>
+        current.map((item) => (item.id === id ? updated : item)),
+      )
+    } catch (e) {
+      setError(errorText(e))
+    }
   }
 
-  function removeItem(id: string) {
-    setItems(items.filter((item) => item.id !== id))
+  async function removeItem(id: string) {
+    setError('')
+    try {
+      await api.delete(`/items/${id}`)
+      setItems((current) => current.filter((item) => item.id !== id))
+    } catch (e) {
+      setError(errorText(e))
+    }
   }
 
-  return { items, left, addItem, toggleItem, removeItem }
+  return { items, left, loading, error, addItem, toggleItem, removeItem }
 }
 
 export default useShoppingList

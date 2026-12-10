@@ -2,14 +2,17 @@ import { useField, useForm } from '@tanstack/react-form'
 import type { SubmitEvent } from 'react'
 import { newItemSchema } from './types.ts'
 
-function useItemForm(onAdd: (name: string) => void) {
+function useItemForm(onAdd: (name: string) => Promise<boolean>) {
   const form = useForm({
     defaultValues: { name: '' },
     validators: { onChange: newItemSchema },
-    onSubmit: ({ value }) => {
+    onSubmit: async ({ value }) => {
       // walidator sprawdza dane, ale ich nie zmienia, wiec trim jeszcze raz
-      onAdd(value.name.trim())
-      form.reset()
+      const added = await onAdd(value.name.trim())
+      // przy bledzie serwera nazwa zostaje w polu
+      if (added) {
+        form.reset()
+      }
     },
   })
   const nameField = useField({ form, name: 'name' })

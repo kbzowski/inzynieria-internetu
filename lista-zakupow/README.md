@@ -7,7 +7,7 @@ Na końcu można dodać produkt, odhaczyć go jako kupiony i usunąć. Pod list�
 Do kroku 9 danych nigdzie nie zapisuję, więc po odświeżeniu strony lista wraca do stanu początkowego.
 Od kroku 10 lista jest zapisywana w pamięci przeglądarki (localStorage). Od kroku 11 aplikacja ma
 osobne strony pod własnymi ścieżkami. Od kroku 12 loguje użytkownika przez serwer `zakupy-api` z
-tego repozytorium.
+tego repozytorium, a od kroku 13 przechowuje na nim listę.
 
 Wersje: Node 24, npm 11, create-vite 9, Vite 8.3, React 19.2, TypeScript 6.0,
 od kroku 9 także @tanstack/react-form 1.33 i Zod 4.6, od kroku 11 React Router 8.5, od kroku 12
@@ -866,3 +866,99 @@ Jak sprawdzić (przy uruchomionym `zakupy-api` z danymi startowymi):
 - w menu wybierz „Nowe konto”, wpisz nowy e-mail i kliknij „Załóż konto” – aplikacja loguje na nowe
   konto. Po ponownym wylogowaniu próba założenia konta z tym samym e-mailem kończy się komunikatem
   „Ten e-mail jest już zajęty”.
+
+## Krok 13 – lista na serwerze
+
+`useShoppingList` przestaje korzystać z localStorage (plik `storage.ts` znika) i wysyła żądania do
+API:
+
+| Czynność | Żądanie |
+| --- | --- |
+| wczytanie listy | `GET /items` |
+| dodanie produktu | `POST /items` z ciałem `{ name }` |
+| odhaczenie | `PATCH /items/:id` z ciałem `{ bought }` |
+| usunięcie | `DELETE /items/:id` |
+
+Identyfikatory nadaje teraz serwer, więc `crypto.randomUUID()` znika z hooka. `itemSchema` ma w obu
+projektach te same reguły dla nazwy i pola `bought`, dlatego hook sprawdza nim każdy produkt z
+odpowiedzi serwera.
+
+### Wczytanie listy
+
+Hook ma dwa nowe stany: `loading` (lista jeszcze nie przyszła) i `error` (komunikat ostatniego
+błędu). Listę wczytuje efekt zbudowany tak samo jak w `useAuthState`:
+
+```ts
+useEffect(() => {
+  async function loadItems() {
+    try {
+      setItems(await api.get('/items').json(itemsSchema))
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+  loadItems()
+}, [])
+```
+
+`itemsSchema` to `z.array(itemSchema)`, tak jak `savedItemsSchema` z kroku 10. `ShoppingList` w
+czasie wczytywania pokazuje napis „Wczytywanie listy...”, a pod formularzem komunikat błędu, jeśli
+jakiś jest.
+
+### Zmiany po odpowiedzi serwera
+
+```ts
+async function addItem(name: string) {
+  setError('')
+  try {
+    const item = await api.post('/items', { json: { name } }).json(itemSchema)
+    setItems((current) => [...current, item])
+    return true
+  } catch (e) {
+    setError(errorText(e))
+    return false
+  }
+}
+```
+
+- widok zmienia się dopiero po odpowiedzi serwera. Gdy serwer odrzuci zmianę, np. produkt o tej
+  nazwie już jest na liście (409), lista zostaje bez zmian, a pod formularzem pojawia się komunikat.
+  Checkbox również zmienia stan dopiero po odpowiedzi, co przy serwerze na tym samym komputerze trwa
+  kilka milisekund,
+- `setItems` dostaje funkcję zamiast nowej tablicy. Zanim przyjdzie odpowiedź, inne żądanie mogło
+  już zmienić listę. Zmienna `items` w funkcji to stan z chwili kliknięcia, a parametr `current` to
+  stan aktualny w chwili zmiany. W krokach 4–12 lista zmieniała się od razu po kliknięciu, więc obie
+  wartości były takie same,
+- `toggleItem` wysyła nową wartość `bought` i podmienia produkt na ten z odpowiedzi serwera, a
+  `removeItem` usuwa produkt z listy po odpowiedzi 204. Odpowiedź 204 (No Content) nie ma ciała,
+  więc `removeItem` nie wywołuje `.json()`,
+- dopóki nie przyjdzie odpowiedź, interfejs nie blokuje kolejnych kliknięć. Dwa szybkie kliknięcia
+  checkboxa wysyłają dwa razy tę samą wartość `bought`, a dwukrotne wysłanie formularza kończy się
+  komunikatem o produkcie, który już jest na liście,
+- `addItem` zwraca `true`, gdy serwer przyjął produkt. `useItemForm` czyści pole tylko wtedy, więc
+  po błędzie nazwa zostaje w polu do poprawienia. Typ propsa `onAdd` zmienia się na `(name: string)
+  => Promise<boolean>`. Formularz logowania z kroku 12 obsługuje błąd inaczej, bo komunikat
+  wyświetla sam formularz. Błąd listy dotyczy też odhaczania i usuwania, więc hook listy trzyma go
+  we własnym stanie `error`, a formularzowi przekazuje tylko informację o powodzeniu.
+
+`ItemList` i `ItemRow` się nie zmieniają. Props `onToggle` ma typ `(id: string) => void`, a
+przekazywana funkcja jest `async` i zwraca obietnicę. TypeScript na to pozwala, bo typ `void` w
+propsie oznacza, że wynik funkcji nie jest używany.
+
+Token dostępu (access token) z `zakupy-api` jest ważny 15 minut. Po tym czasie przeglądarka usuwa
+ciasteczko `access_token`, każda zmiana listy kończy się komunikatem „Brak tokenu”, a przekierowanie
+na stronę logowania następuje dopiero po odświeżeniu strony. Poprawia to krok 14.
+
+Jak sprawdzić:
+
+- zaloguj się jako `ala@example.com` – lista pochodzi z bazy (Mleko, Chleb, Jajka),
+- dodaj „Mleko” – pojawia się komunikat „Produkt Mleko jest już na liście”, a nazwa zostaje w polu,
+- dodaj, odhacz i usuń produkt, a potem odśwież stronę – zmiany zostają,
+- w zakładce _Network_ przy dodawaniu produktu widać dwa żądania do `/items`: żądanie wstępne
+  `OPTIONS` i właściwe `POST`. Żądanie wstępne poprzedza także każde `PATCH` i `DELETE`, bo
+  bez żądania wstępnego przeglądarka wysyła do innego pochodzenia tylko metody `GET`, `HEAD` i
+  `POST` z prostymi nagłówkami,
+- zatrzymaj serwer i odhacz produkt – pojawia się komunikat „Brak połączenia z serwerem”,
+- wyloguj się i załóż drugie konto – jego lista jest pusta.

@@ -1,7 +1,7 @@
 import useItemForm from './useItemForm.ts'
 
 type ItemFormProps = {
-  onAdd: (name: string) => void
+  onAdd: (name: string) => Promise<boolean>
 }
 
 function ItemForm({ onAdd }: ItemFormProps) {
