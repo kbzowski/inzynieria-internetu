@@ -38,7 +38,11 @@ function useAuthState() {
     setUser(null)
   }
 
-  return { user, checking, login, register, logout }
+  function endSession() {
+    setUser(null)
+  }
+
+  return { user, checking, login, register, logout, endSession }
 }
 
 export default useAuthState

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { z } from 'zod'
+import { isHTTPError } from 'ky'
 import { api, errorText } from '../api.ts'
+import { useAuth } from '../auth/AuthContext.ts'
 import { itemSchema, type Item } from './types.ts'
 
 const itemsSchema = z.array(itemSchema)
@@ -9,6 +11,16 @@ function useShoppingList() {
   const [items, setItems] = useState<Item[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const { endSession } = useAuth()
+
+  function handleError(e: unknown) {
+    // 401 tutaj to koniec sesji
+    if (isHTTPError(e) && e.response.status === 401) {
+      endSession()
+      return
+    }
+    setError(errorText(e))
+  }
 
   useEffect(() => {
     async function loadItems() {
@@ -34,7 +46,7 @@ function useShoppingList() {
       setItems((current) => [...current, item])
       return true
     } catch (e) {
-      setError(errorText(e))
+      handleError(e)
       return false
     }
   }
@@ -53,7 +65,7 @@ function useShoppingList() {
         current.map((item) => (item.id === id ? updated : item)),
       )
     } catch (e) {
-      setError(errorText(e))
+      handleError(e)
     }
   }
 
@@ -63,7 +75,7 @@ function useShoppingList() {
       await api.delete(`/items/${id}`)
       setItems((current) => current.filter((item) => item.id !== id))
     } catch (e) {
-      setError(errorText(e))
+      handleError(e)
     }
   }
 

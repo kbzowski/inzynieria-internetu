@@ -962,3 +962,116 @@ Jak sprawdzić:
   `POST` z prostymi nagłówkami,
 - zatrzymaj serwer i odhacz produkt – pojawia się komunikat „Brak połączenia z serwerem”,
 - wyloguj się i załóż drugie konto – jego lista jest pusta.
+
+## Krok 14 – odświeżanie tokenu
+
+Token dostępu z ciasteczka `access_token` jest ważny 15 minut, a token odświeżający (refresh token)
+z ciasteczka `refresh_token` 7 dni (`ACCESS_TOKEN_TTL` i `REFRESH_TOKEN_TTL` w pliku `.env` projektu
+`zakupy-api`). Po wygaśnięciu tokenu dostępu API odpowiada 401, a `POST /auth/refresh` wymienia
+token odświeżający na nową parę ciasteczek. Instancja `api` w `src/api.ts` dostaje więc hook
+`afterResponse`, czyli funkcję, którą ky wywołuje po każdej odpowiedzi. Hooki ky nie mają związku z
+hookami Reacta. Po odpowiedzi 401 hook odświeża tokeny i ponawia żądanie:
+
+```ts
+hooks: {
+  afterResponse: [
+    async ({ request, response, retryCount }) => {
+      const isLogin = request.url.endsWith('/auth/login')
+      if (response.status !== 401 || isLogin || retryCount > 0) {
+        return
+      }
+      if (await refreshSession()) {
+        return ky.retry()
+      }
+    },
+  ],
+},
+```
+
+- hook bez wyniku (`return`) zostawia odpowiedź bez zmian, a `ky.retry()` każe ky wysłać to samo
+  żądanie jeszcze raz,
+- `ky.retry()` ponawia żądanie niezależnie od metody, także `POST` i `PATCH`. Jest to bezpieczne, bo
+  przy odpowiedzi 401 serwer nie wykonał operacji. Ponowienie następuje po domyślnym odstępie 0,3 s,
+- odpowiedź 401 na `/auth/login` oznacza złe hasło, a nie wygasły token, więc nie ma czego
+  odświeżać,
+- `retryCount` to numer ponowienia. Gdy ponowione żądanie znów dostanie 401, hook nie odświeża
+  drugi raz, a ky zgłasza błąd `HTTPError`,
+- ciasteczko `refresh_token` ma ścieżkę `/auth`, więc przeglądarka dołącza je tylko do żądań
+  `/auth/...`. JavaScript strony nadal nie widzi żadnego tokenu.
+
+### Jedno odświeżenie dla kilku żądań
+
+`zakupy-api` przy każdym odświeżeniu wydaje nowy token odświeżający, a stary przestaje działać
+(rotacja tokenów, token rotation). Gdy dwa żądania dostaną 401 w tym samym czasie, drugie
+odświeżenie wysłałoby zużyty już token i zakończyło sesję. Tak dzieje się przy starcie aplikacji, bo
+`StrictMode` uruchamia efekt z `GET /auth/me` dwa razy. Dlatego trwające odświeżenie jest
+zapamiętane w zmiennej `refreshing`, a każde kolejne żądanie czeka na tę samą obietnicę:
+
+```ts
+let refreshing: Promise<boolean> | null = null
+
+function refreshSession() {
+  if (refreshing === null) {
+    refreshing = ky
+      .post(`${API_URL}/auth/refresh`, { credentials: 'include' })
+      .then(() => true)
+      .catch(() => false)
+      .finally(() => {
+        refreshing = null
+      })
+  }
+  return refreshing
+}
+```
+
+Odświeżenie korzysta ze zwykłego `ky`, a nie z instancji `api`. Przez instancję `api` odpowiedź 401
+na `/auth/refresh` trafiłaby do hooka, który czekałby na obietnicę `refreshing`, czyli na koniec tego
+samego żądania. Żądanie nie zakończyłoby się nigdy.
+`finally` zeruje zmienną po zakończeniu odświeżenia, więc po kolejnym wygaśnięciu tokenu rozpocznie
+się nowe odświeżenie.
+
+Zmienna `refreshing` istnieje osobno w każdej karcie. Gdy dwie karty z aplikacją dostaną 401 w tym
+samym czasie, każda wyśle własne odświeżenie i jedna z nich przejdzie na stronę logowania.
+
+### Koniec sesji
+
+Gdy odświeżenie się nie uda, bo token odświeżający wygasł albo użytkownik wylogował się w innej
+karcie, hook kończy działanie bez wyniku. Żądanie kończy się wtedy błędem `HTTPError` ze statusem
+401, który trafia do `catch` w miejscu wywołania. Hook `useShoppingList` obsługuje go we wspólnej
+funkcji `handleError`:
+
+```ts
+const { endSession } = useAuth()
+
+function handleError(e: unknown) {
+  if (isHTTPError(e) && e.response.status === 401) {
+    endSession()
+    return
+  }
+  setError(errorText(e))
+}
+```
+
+Odpowiedź 401 dociera do `handleError` dopiero po nieudanym odświeżeniu tokenu, więc oznacza koniec
+sesji. Funkcja `endSession` z `useAuthState` ustawia `user` na `null`, a `ProtectedRoute` z kroku 12
+przekierowuje z listy na stronę logowania. `useShoppingList` pobiera `endSession` z kontekstu przez
+`useAuth()`, tak jak komponenty z kroku 12. Każdy inny błąd trafia jak dotąd do stanu `error`.
+Efekt wczytujący listę zostaje bez zmian, bo lista wczytuje się zaraz po sprawdzeniu sesji przez
+`GET /auth/me`.
+
+Gdy nikt nie jest zalogowany, aplikacja po starcie także próbuje odświeżyć tokeny. Po odpowiedzi 401
+na `GET /auth/me` wysyła `POST /auth/refresh`, który również kończy się odpowiedzią 401. `catch` w
+`useAuthState` ustawia wtedy `user` na `null`, tak jak w kroku 12, a w konsoli widać dodatkowo
+czerwoną odpowiedź 401 na `POST /auth/refresh`.
+
+Jak sprawdzić:
+
+- w pliku `.env` projektu `zakupy-api` ustaw `ACCESS_TOKEN_TTL=10` i uruchom serwer ponownie,
+- zaloguj się, odczekaj 10 sekund i odhacz produkt – w zakładce _Network_ widać kolejno `PATCH` z
+  odpowiedzią 401, `POST /auth/refresh` z odpowiedzią 200 i ponowiony `PATCH` z odpowiedzią 200
+  (żądania wstępne `OPTIONS` pominięto),
+- odczekaj 10 sekund i odśwież stronę – widać dwa `GET /auth/me` z odpowiedzią 401, tylko jedno
+  `POST /auth/refresh`, a po nim dwa ponowione `GET /auth/me` z odpowiedzią 200,
+- otwórz aplikację w drugiej karcie i wyloguj się w niej, a potem odhacz produkt w pierwszej karcie
+  – pierwsza karta przechodzi na stronę logowania,
+- przywróć `ACCESS_TOKEN_TTL=900` i uruchom serwer ponownie.
